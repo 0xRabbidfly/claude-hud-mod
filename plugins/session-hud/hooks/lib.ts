@@ -233,9 +233,11 @@ export function formatSpan(ms: number): string {
 /**
  * A rate-limit window's `kind` as the Hub labels it, short enough for two windows to share a
  * row: `five_hour` → `5h`, `seven_day` → `7d`, `seven_day_opus` → `7d opus`, and any other
- * with spaces for underscores.
+ * with spaces for underscores. A per-model weekly limit goes by its model's `label` instead:
+ * `Fable` → `7d fable`.
  */
-export function limitName(kind: string): string {
+export function limitName(kind: string, label?: string): string {
+  if (label !== undefined) return `7d ${label.toLowerCase()}`
   return kind.replace(/^five_hour/, '5h').replace(/^seven_day/, '7d').replaceAll('_', ' ')
 }
 

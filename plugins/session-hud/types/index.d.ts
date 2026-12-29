@@ -66,9 +66,43 @@ export type HudReleaseNotes = {
 
 /**
  * One plan rate limit as the engine reports it. `kind` is the engine's name for the window
- * (`five_hour`, `seven_day`, ...); `resetsAt` is an ISO 8601 time, absent when unknown.
+ * (`five_hour`, `seven_day`, ...); `resetsAt` is an ISO 8601 time, absent when unknown; `label`
+ * is the server's name for a per-model weekly limit (`Fable`), absent on every other window.
  */
-export type HudLimit = { kind: string; percentUsed: number; resetsAt?: string }
+export type HudLimit = { kind: string; percentUsed: number; resetsAt?: string; label?: string }
+
+/**
+ * This month's spend against the organization's cap, where usage is billed by the token:
+ * amounts in `currency` (`USD`), `cap` absent when the reading names none.
+ */
+export type HudSpend = { used: number; cap?: number; currency: string }
+
+/**
+ * The account's plan as Claude Code last cached the claude.ai usage reading in its config file
+ * (`~/.claude.json`): what the engine hands a person's mod no other way. `hasReading` is false
+ * with no reading to go by (none cached, another account's, or a session not signed in to
+ * claude.ai), and every other field then keeps its empty value.
+ */
+export type HudPlan = {
+  hasReading: boolean
+  /** When Claude Code fetched the reading; 0 when unknown. */
+  fetchedAt: number
+  /** The organization's plan as the login names it (`claude_enterprise`, `claude_team`), '' when none. */
+  orgType: string
+  /** The plan windows the reading has figures for (5h, 7d, a model's weekly), in the Hub's order. */
+  windows: HudLimit[]
+  /** Per-model weekly limits the reading lists by the server's label (Fable), as windows with a `label`. */
+  buckets: HudLimit[]
+  /** This month's spend against the cap, where usage credits are on. */
+  spend?: HudSpend
+}
+
+/**
+ * The tokens the session's replies were answered over and wrote, its subagents' included, as
+ * the API reported each reply: uncached input, output, and the input the prompt cache served and
+ * took. `since` is when the HUD began counting (a reload keeps it, a /clear starts it over).
+ */
+export type HudTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; since: number }
 
 /** One used category of the context window, as /context names it. */
 export type HudPart = { name: string; tokens: number }
@@ -151,8 +185,11 @@ export type HudMeta = {
   minute: number
 }
 
-/** One measurement: when, context fill and 5-hour use (percent), and whether a turn produced it. */
-export type HudSample = { t: number; ctx?: number; five?: number; isTurn: boolean }
+/**
+ * One measurement: when, context fill and 5-hour use (percent), this month's spend against its
+ * cap (percent, where usage is billed by the token), and whether a turn produced it.
+ */
+export type HudSample = { t: number; ctx?: number; five?: number; spend?: number; isTurn: boolean }
 
 /**
  * The sidebar's tabs: the Hub (git, model, context, ARIA), Turn (its departures and the cache),
@@ -295,6 +332,10 @@ declare module 'claude-code' {
       commits: HudCommits
       skills: HudSkills
       releaseNotes: HudReleaseNotes
+      /** The plan and its spend, from the usage reading Claude Code caches in its config file. */
+      plan: HudPlan
+      /** The session's tokens, summed over every reply. */
+      tokens: HudTokens
     }
   }
 }

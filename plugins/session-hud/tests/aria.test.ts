@@ -47,7 +47,7 @@ test('mascot and trend pack the sizes their Rasters declare', () => {
     expect(ariaCells(mood, true).length).toBe(cellsLength(ARIA_COLUMNS * ARIA_ROWS))
   }
   expect(ariaCells('happy', true)).not.toBe(ariaCells('happy'))
-  expect(trendCells(turns(10, 50, 90), 20).length).toBe(cellsLength(20 * 2))
+  expect(trendCells(turns(10, 50, 90), 20).length).toBe(cellsLength(20))
 })
 
 test('the sidebar draws the mascot on the terminal and her words elsewhere', async $ => {

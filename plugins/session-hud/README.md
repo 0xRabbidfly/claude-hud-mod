@@ -18,8 +18,7 @@ the sidebar holds the keys:
    ▸ ❄ cold in 12m · re-cache 312k     +1
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    ◉━ claude-plugins
-    ┃  ~/Projects/
+    ◉━ ~/Projects/claude-plugins
     ○━ CLAUDE 2.1.296 → 2.1.300 out
     ┃  claude-opus-5-5 · high
     ┃  5h ▰▰▰▰▱▱▱▱▱▱  42%  ↻ 2h 05m
@@ -35,7 +34,6 @@ the sidebar holds the keys:
     ┃      240k/1M · 24% ▼
     ╰━━━━━━━━┯━━━━━━━━┯━━◆┄┄┄┄┄┄┬┄┄┄┄┄┄◎
      0     100k     200k     300k   387k
-                             ≈2      ≈4
 
     ▐█▓▒░▁▁▌━▐▁▁▁▁▁▁▌━▐▁▁▁▁▁▁▌━▐█▄▙▖
      ○    ○   ○    ○   ○    ○   ○ ○
@@ -46,28 +44,33 @@ the sidebar holds the keys:
           5h pace steady
 
       ╭───────────────────────────────╮
-      │ ◆ session-hud 1.1.6 · transit │
+      │ ◆ session-hud 1.2.0 · transit │
       ╰───────────────────────────────╯
    ```
 
    - **The dispatcher**, the band at the top: the one thing most worth your attention now,
      with a button that acts on it. In order: the 5-hour window running out within the hour
      (red), compaction overdue, the prompt cache in its last 15 minutes (and
-     what a cold one re-caches, in tokens), compaction advised, the window running out later,
+     what a cold one re-caches, in tokens), compaction advised, the window running out later
+     (or, where usage is billed by the token, the month's cap: `cap in ~1d 12h · resets 2d 12h`),
      300 or more lines (or 15 files) uncommitted, stale processes, and a newer Claude Code.
      **[Prep]** opens Prep compact, **[Procs]** the Procs tab and **[Read]** what's new; `+N`
      says how many more are waiting, and pressing it steps to the next. With none of them,
      `✓ All clear`, with the cache's time left. On the Hub the band owns the cache, so the
      digest above it leaves the cache out.
-   - **The origin** `◉` is the working dir's own name, with the folders above it on the track (the
-     home folder as `~`; a path too long for the row loses its start).
+   - **The origin** `◉` is the working dir on one row, the folders above it dim and its own
+     name bold (the home folder as `~`). A path too long for the row takes two: the name on
+     the station, the folders on the track under it, losing their start.
    - **CLAUDE** carries its version, and after it in red what is out when a newer release
      is. Click either version for **what's new** (see [What's new](#whats-new)). Then the model
      and the effort level, each a button: click one to put `/model` or `/effort` in the
      prompt box and pick another. Under the pointer the level shows its rank's colour (`low`
      grey, `medium` blue, `high` green, `xhigh` amber, `max` orange, `ultra` a colour a
-     letter); a button has no colour at rest. Then each rate
-     limit on a row of its own: a meter, its share and when it resets.
+     letter); a button has no colour at rest. Then the limits, by what the session is billed
+     by (see [Plans and billing](#plans-and-billing)). On a subscription, each rate limit on
+     a row of its own: a meter, its share and when it resets, with the weekly Fable limit as
+     `7d fable`. Where usage is billed by the token, the plan, the month's spend against its
+     cap, what the session has cost and costs an hour, and its tokens.
    - **The session's station** is its title: click it to put `/rename ` in the prompt box and
      type a new name (a draft you have typed is kept, and you are asked to clear it first).
      Under it, its whole id: click it to copy it for `claude --resume`. A green **Remote
@@ -86,16 +89,19 @@ the sidebar holds the keys:
      the last 10%. The marker's zone is the context's one colour: the train's cargo and the
      legend take it too. Stops are ticked on it in tokens: every 100k on a line to 387k, a
      round step apart and six at most (every 200k to 900k, every 50k on a small window), the
-     tokens under each tick (dim once passed) and, once there is a forecast, how many turns
-     off each stop ahead is. A stop label that would touch another is left out; the 0 and
-     the terminus always show.
+     tokens under each tick (dim once passed). A stop label that would touch another is left
+     out; the 0 and the terminus always show.
    - **The context train and ARIA**, the conductor (a head alone, so she fits in five rows),
      sit under the curl in a fixed place, so nothing on the Hub moves as the context fills.
      The train's legend sits flush right beside her head, each category's pattern and its
      tokens (with three-letter names where the row has room). Under it, her name and mood on
      one row (`Napping`, `Cruising`, `Watch the pace`, `Time to /compact`), then the 5-hour
      window's forecast in words: `5h out in ~1h 20m` (amber, red within the hour), `5h safe
-     till reset`, `5h pace steady`, or `5h learning the pace` while she reads it.
+     till reset`, `5h pace steady`, or `5h learning the pace` while she reads it. Where usage
+     is billed by the token, the month's cap stands in: `cap in ~1d 12h`, `cap safe this
+     month`, `cap reached`. Once there are two readings, a trend bar under her: the 5-hour
+     window's share over time (`5h`), or the spend against the cap (`$`). The context's own
+     trend is the train's, so it is not drawn twice.
    - **The operator's plate**: a framed badge a row under ARIA, `◆ session-hud <version>`,
      the name bold and the version purple, read once from its plugin.json at start. When its
      marketplace lists a newer version (asked at start and every
@@ -311,6 +317,51 @@ cache-break warning, which needs `prompt.compose`, does not show there either.
 Pair it with an earlier automatic compaction, so it never runs near a full 1M window
 (`autoCompactWindow` per model in `~/.claude/settings.json`, or `/autocompact`).
 
+## Plans and billing
+
+What the Hub shows under the model depends on what the session is billed by:
+
+- **A subscription** (Pro, Max, or a Team or Enterprise seat with plan limits): the 5-hour
+  and 7-day windows, each a meter, its share and when it resets, and the weekly Fable limit:
+
+  ```
+  5h ▰▰▰▰▱▱▱▱▱▱  42%  ↻ 2h 05m
+  7d ▰▱▱▱▱▱▱▱▱▱   7%  ↻ 3d 4h
+  7d fable ▰▰▰▰▰▰▱▱▱▱  61%  ↻ 3d 0h
+  ```
+
+- **Billed by the token** (an organization that pays per token against a monthly cap, an
+  API key, a cloud provider): the plan, the month's spend against the cap, the session's
+  cost and cost an hour (from its first five minutes on), and the tokens its replies, its
+  subagents' included, were answered over and wrote:
+
+  ```
+  Enterprise · read 5m ago
+  cap ▱▱▱▱▱▱▱▱▱▱   4%  $6.64/$180
+  session $12.50 · $6.25/h
+  tokens in 1.2M · out 85k
+  cache read 30M · write 2M
+  ```
+
+How it tells them apart: a 5-hour or 7-day window from Claude Code means a subscription.
+Before the first reply, or for the Fable limit and the spend cap, which Claude Code does not
+hand a plugin, the HUD reads the copy of your claude.ai usage reading that Claude Code keeps in
+its config file (`~/.claude.json`, see [What it touches](#what-it-touches)): plan windows in it
+mean a subscription, none mean billed by the token. With no reading (an API key, a cloud
+provider), a reply priced with no window on it means billed by the token.
+
+Some limits on this:
+
+- The config file is Claude Code's own and undocumented: a release may change it, and the
+  HUD then shows less, never wrong figures (a shape it does not know reads as nothing). It is
+  as fresh as Claude Code's last fetch, which the plan row gives (`read 5m ago`).
+- The cap is taken to run over the calendar month in UTC, since the reading gives no reset
+  for it. The forecast is the month's pace so far: the spend over the days since the 1st.
+- The Fable limit is the window Claude Code calls the per-model weekly one. Its name is the
+  server's; while the reading names none, the HUD calls it Fable, the model it is for today.
+- Costs are Claude Code's own estimate at list prices, as `/cost` shows: not your
+  organization's contracted price. The cap's figures are the server's.
+
 ## What it touches
 
 Read this before installing. Nothing leaves your machine except the release check and,
@@ -320,6 +371,12 @@ model.
 - **Runs** `git status`, `git diff` and, for the Commits tab, `git log`,
   `git symbolic-ref` and `git rev-list` in the session's folder, and a process scan
   (PowerShell on Windows, `ps` elsewhere).
+- **Reads** `~/.claude.json` (or `.claude.json` in `CLAUDE_CONFIG_DIR`), Claude Code's
+  config file, for your plan and the usage reading Claude Code caches there: its windows,
+  the weekly Fable limit and the month's spend against its cap. Only those fields; never
+  your name or email. Claude Code refuses a plugin you installed the plan through its own
+  API, so this file is the only source. It is re-read only once it has changed, checked every
+  15 seconds. A session on an API key or a cloud provider takes nothing from it.
 - **Reads** your settings' compaction window, and `~/.claude/sessions/<pid>.json`, the
   engine's own registry of running sessions, for this session's name and whether Remote
   Control is on (the entry carries a `bridgeSessionId` while it is). No event carries either,
@@ -411,7 +468,7 @@ flowchart LR
     PRO["procs.ts<br/>process scan"]
     ARI["aria.ts · compact.ts<br/>advice + compaction"]
     LIB["lib.ts<br/>git parsing · bar · track · format"]
-    ST[("$.state atoms<br/>git · commits · usage · cache<br/>flight · procs · prefix · skills · tab")]
+    ST[("$.state atoms<br/>git · commits · usage · cache<br/>flight · procs · prefix · skills · tab<br/>plan · tokens")]
   end
 
   subgraph Outside["Outside the process"]
@@ -438,7 +495,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  SS["session.start"] --> SS1["register /hud<br/>read settings, model, version, usage"]
+  SS["session.start"] --> SS1["register /hud<br/>read settings, model, version, usage, plan"]
   SS1 --> SS2["start timers: meta · git · blink · release · procs"]
   SS2 --> SS3{"interactive?"}
   SS3 -- yes --> SS4["open the sidebar<br/>(seats from 144 columns,<br/>110 if opened before)"]

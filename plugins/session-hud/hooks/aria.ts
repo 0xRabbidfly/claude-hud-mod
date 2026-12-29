@@ -1,7 +1,7 @@
 /**
  * ARIA, the Hub's mascot: her pixel-art face, the mood that picks it, the line she says, and
- * the two runway forecasts drawn beside her (turns until the context reaches the compaction
- * point, and when the 5-hour rate-limit window runs out).
+ * the runway forecasts she weighs (turns until the context reaches the compaction point, and
+ * when the 5-hour rate-limit window runs out), with the limit's trend drawn beside her.
  *
  * Everything here is pure. `register.tsx` feeds it the session's `HudSample` history in
  * `assess()`, then draws `ariaCells` and `trendCells` as terminal Raster cells and shows
@@ -275,41 +275,30 @@ export function forecastLine(forecast: LimitForecast): string {
 }
 
 /**
- * Two rows of eighth-blocks, newest on the right: context fill on top, the
- * 5-hour window below, each column colored by its own level.
+ * One row of eighth-blocks, newest on the right: the 5-hour window (or, where usage is billed
+ * by the token, the month's spend against its cap), each column colored by its own level. The
+ * context fill is the train's to show, above it.
  *
  * One column per sample, the last `columns` samples, right-aligned so a short history leaves
- * blanks on the left. A sample missing one reading repeats the last value seen in this span, so
- * the row has no gaps; a row stays blank until its first reading. Even 0% draws the lowest
- * eighth, so a present reading never looks like a missing one. Returns base64 Raster cells,
- * `columns` x 2, laid out as in `ariaCells`. Drawn beside ARIA under the labels "ctx" and "5h".
+ * blanks on the left. A sample with no reading repeats the last value seen in this span, so the
+ * row has no gaps; it stays blank until its first reading. Even 0% draws the lowest eighth, so
+ * a present reading never looks like a missing one. Returns base64 Raster cells, `columns` x 1,
+ * laid out as in `ariaCells`. Drawn beside ARIA under the label "5h" (or "$").
  */
 export function trendCells(samples: readonly HudSample[], columns: number): string {
-  const words = new Uint32Array(columns * 2 * 3)
+  const words = new Uint32Array(columns * 3)
   const recent = samples.slice(-columns)
   // Columns left blank on the left while the history is shorter than the strip.
   const offset = columns - recent.length
-  let ctx: number | undefined
-  let five: number | undefined
-  for (let row = 0; row < 2; row++) {
-    for (let col = 0; col < columns; col++) {
-      words.set([0x20, DEFAULT_COLOR, DEFAULT_COLOR], (row * columns + col) * 3)
-    }
-  }
+  let limit: number | undefined
+  for (let col = 0; col < columns; col++) words.set([0x20, DEFAULT_COLOR, DEFAULT_COLOR], col * 3)
   recent.forEach((s, i) => {
-    ctx = s.ctx ?? ctx
-    five = s.five ?? five
-    const col = offset + i
-    for (const [row, value] of [
-      [0, ctx],
-      [1, five],
-    ] as const) {
-      if (value === undefined) continue
-      // Eight glyphs U+2581..U+2588 (one to eight eighths); 100% would be a ninth step,
-      // so it is capped at the full block.
-      const level = Math.min(7, Math.floor((Math.min(100, Math.max(0, value)) / 100) * 8))
-      words.set([0x2581 + level, gradient(value / 100), DEFAULT_COLOR], (row * columns + col) * 3)
-    }
+    limit = s.five ?? s.spend ?? limit
+    if (limit === undefined) return
+    // Eight glyphs U+2581..U+2588 (one to eight eighths); 100% would be a ninth step,
+    // so it is capped at the full block.
+    const level = Math.min(7, Math.floor((Math.min(100, Math.max(0, limit)) / 100) * 8))
+    words.set([0x2581 + level, gradient(limit / 100), DEFAULT_COLOR], (offset + i) * 3)
   })
   return base64(new Uint8Array(words.buffer))
 }

@@ -36,6 +36,9 @@
  *   session (from `$.store`); `noteSkill` on skill.prompt, `loadSkillsSeen` on session.start.
  * - `procsAtom` and `confirmAtom`: the claude/node process list and the pid awaiting an "End"
  *   confirmation (-1 for "End all stale"); `scanProcs`, `endProcesses`, the Procs buttons.
+ * - `planAtom`: the plan, a weekly Fable limit and the month's spend against its cap, from the
+ *   usage reading Claude Code caches in its config file; `refreshPlan` on session.start and `tick`.
+ * - `tokensAtom`: the session's tokens over every reply; turn.complete.
  *
  * Timers, all started on session.start (`$.clock.every`): `tick` every 15 s (meta, session name,
  * the /clear-and-resume reset), `gitTick` every 30 s (only while the sidebar
@@ -47,6 +50,8 @@
  * polled.
  *
  * Files: reads `~/.claude/sessions/<pid>.json` (the engine's session registry, for the name),
+ * `~/.claude.json` once it has changed (the plan and usage fields of Claude Code's config, never
+ * a name or an email: the engine hands a person's mod no plan type, `plan.ts`),
  * the HUD's own plugin.json once at session start (its version, for the Hub's rule),
  * git's `.git/index` and `.git/HEAD` (stat only); reads and writes
  * `~/.claude/session-hud/procs-scan.json` (the machine-wide process scan shared between sessions,
@@ -88,7 +93,9 @@ import type {
   HudFlight,
   HudFork,
   HudGit,
+  HudLimit,
   HudMeta,
+  HudPlan,
   HudPrefix,
   HudPrefixParts,
   HudProc,
@@ -97,10 +104,27 @@ import type {
   HudSample,
   HudSkills,
   HudTab,
+  HudTokens,
   HudTouched,
   HudTree,
   HudUsage,
 } from '../types'
+import {
+  EMPTY_PLAN,
+  EMPTY_TOKENS,
+  addTokens,
+  burnRate,
+  formatMoney,
+  limitRows,
+  monthSpan,
+  planFromConfig,
+  planKind,
+  planLabel,
+  spendForecast,
+  spendLine,
+  spendPercent,
+} from './plan'
+import type { PlanKind } from './plan'
 import {
   ARIA_COLUMNS,
   ARIA_ROWS,
@@ -267,7 +291,7 @@ const metaAtom = atom({ plugin: 'session-hud', key: 'meta' } as const, {
   minute: 0,
 })
 
-/** The last `MAX_SAMPLES` usage samples (context percent, five-hour percent), for ARIA's forecasts and trend bars. */
+/** The last `MAX_SAMPLES` usage samples (context percent, five-hour percent), for ARIA's forecasts and her trend bar. */
 const historyAtom = atom({ plugin: 'session-hud', key: 'history' } as const, [])
 
 /** The sidebar tab on screen; it survives reloads, so the sidebar reopens where it was left. */
@@ -314,6 +338,13 @@ const commitsAtom = atom({ plugin: 'session-hud', key: 'commits' } as const, { l
 const skillsAtom = atom({ plugin: 'session-hud', key: 'skills' } as const, { fired: [], chain: [], seen: {}, since: 0 })
 /** The sidebar's What's new: what was asked for, and the picks once read (or why there are none). */
 const releaseAtom = atom({ plugin: 'session-hud', key: 'releaseNotes' } as const, { status: 'idle', versions: '', sections: [] })
+/**
+ * The plan and its spend, from the usage reading Claude Code caches in its config file; written
+ * through `refreshPlan` at session start and on the meta tick when the file has changed.
+ */
+const planAtom = atom({ plugin: 'session-hud', key: 'plan' } as const, EMPTY_PLAN)
+/** The session's tokens over every reply, subagents' included; added to on turn.complete. */
+const tokensAtom = atom({ plugin: 'session-hud', key: 'tokens' } as const, EMPTY_TOKENS)
 
 /** The sidebar's tabs in order, as `[id, label, hotkey]`; `/hud <id or label>` also selects one. */
 const TABS: ReadonlyArray<readonly [HudTab, string, string]> = [
@@ -349,7 +380,7 @@ const BLINK_EVERY_MS = 5_200
 const RELEASE_EVERY_MS = 6 * 60 * 60_000
 /** npm's dist-tags for Claude Code: a few hundred bytes mapping channel to version. */
 const RELEASE_TAGS_URL = 'https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags'
-/** Usage samples kept in `historyAtom`, enough for the forecasts and the trend bars. */
+/** Usage samples kept in `historyAtom`, enough for the forecasts and the trend bar. */
 const MAX_SAMPLES = 120
 
 /** Section headings: the label and the rule after it. */
@@ -430,6 +461,45 @@ async function patchMeta($: EngineInterface, patch: Partial<HudMeta>): Promise<v
   if (JSON.stringify(current) !== JSON.stringify(next)) await update($, metaAtom, () => next)
 }
 
+// The config file's modified time when the plan was last read from it: the file is a few hundred
+// kilobytes and the tick runs every 15 s, so it is parsed only once it has changed. A reload
+// starts it over, which reads the file once more.
+let planStamp: number | undefined
+
+/**
+ * Claude Code's config file, which holds the login record and its cached usage reading:
+ * `.claude.json` in CLAUDE_CONFIG_DIR when that is set to an absolute path, else in the home folder.
+ */
+async function configPath($: EngineInterface): Promise<string | undefined> {
+  const dir = (await $.env.get('CLAUDE_CONFIG_DIR'))?.trim()
+  if (dir && /^(?:[A-Za-z]:)?[\\/]/.test(dir)) return `${dir.replace(/(?<![\\/])[\\/]+$/, '')}/.claude.json`
+  const home = await homeDir($)
+  return home === undefined ? undefined : `${home}/.claude.json`
+}
+
+/**
+ * Reads the plan from Claude Code's config file once it has changed, and writes `planAtom` when
+ * what it says differs. A session not signed in to claude.ai (an API key, a cloud provider, a
+ * gateway: `$.session.authorize()` answers no bearer token) takes no reading from it, since a
+ * login kept there is not the one the session is billed by. Leaves the plan alone when the file
+ * cannot be read or parsed; each failure is its own, and the next change tries again.
+ */
+async function refreshPlan($: EngineInterface): Promise<void> {
+  const path = await configPath($)
+  if (path === undefined) return
+  const stat = await $.fs.stat(path).catch(() => undefined)
+  if (stat === undefined || stat.mtimeMs === planStamp) return
+  planStamp = stat.mtimeMs
+  const text = await $.fs.read(path).catch(() => undefined)
+  const parsed = text === undefined ? undefined : planFromConfig(text)
+  if (parsed === undefined) return
+  // Only the kind is read, never the credential, which stays on the host. A refused call says nothing either way.
+  const auth = await $.session.authorize().catch(() => undefined)
+  const plan = auth === null || auth?.kind === 'api-key' ? EMPTY_PLAN : parsed
+  const current = await read($, planAtom)
+  if (JSON.stringify(current) !== JSON.stringify(plan)) await update($, planAtom, () => plan)
+}
+
 // No event carries the session's name, but the engine keeps a small registry of the running
 // sessions: ~/.claude/sessions/<pid>.json, one of which holds this session's id and name, and,
 // while Remote Control is on, its bridge session id. The file is a few hundred bytes, so once
@@ -477,37 +547,55 @@ async function refreshName($: EngineInterface, id: string): Promise<void> {
   }
 }
 
-/** ARIA's reading of the session: her mood, turns left to compaction, the five-hour forecast and the token zone. */
-type Assessment = { mood: Mood; turnsLeft?: number; forecast: LimitForecast; zone: Zone }
+/**
+ * ARIA's reading of the session: her mood, turns left to compaction, the forecast of the limit
+ * that runs out and the token zone. `plan` says which limit that is: the 5-hour window on a
+ * subscription, the month's spend cap where usage is billed by the token (`forecast` undefined
+ * there with no cap), neither while unknown.
+ */
+type Assessment = { mood: Mood; turnsLeft?: number; forecast?: LimitForecast; zone: Zone; plan: PlanKind }
 
 /**
- * Judges the session's health from the latest usage and the sample history at `now` (epoch
- * ms). The runway aims at the engine's auto-compact percent when known, else `COMPACT_TARGET`.
- * The mood from percentages is then raised by the token zone, so a heavy 1M-token window that
- * is still a small percent is not called happy. Shared by the Pane and `blink`, so both agree.
+ * Judges the session's health from the latest usage, the plan and the sample history at `now`
+ * (epoch ms). The runway aims at the engine's auto-compact percent when known, else
+ * `COMPACT_TARGET`. Where usage is billed by the token, the spend against the month's cap stands
+ * in for the 5-hour window. The mood from percentages is then raised by the token zone, so a
+ * heavy 1M-token window that is still a small percent is not called happy. Shared by the Pane
+ * and `blink`, so both agree.
  */
-function assess(usage: HudUsage, history: readonly HudSample[], now: number): Assessment {
+function assess(usage: HudUsage, history: readonly HudSample[], now: number, plan: HudPlan): Assessment {
+  const kind = planKind(usage.limits, plan, usage.costUsd)
   const five = usage.limits.find(l => l.kind === 'five_hour')
   const turnsLeft = turnsToCompact(history, usage.compactAt ?? COMPACT_TARGET)
-  const forecast = limitForecast(history, now, five?.resetsAt === undefined ? undefined : Date.parse(five.resetsAt))
+  const isMetered = kind === 'metered'
+  const forecast = isMetered
+    ? spendForecast(plan.spend, now)
+    : limitForecast(history, now, five?.resetsAt === undefined ? undefined : Date.parse(five.resetsAt))
   const { zone } = zoneOf(usage.tokens, usage.window, usage.compactAtTokens)
-  let mood = moodOf(usage.percent, five?.percentUsed, turnsLeft, forecast)
+  let mood = moodOf(usage.percent, isMetered ? spendPercent(plan.spend) : five?.percentUsed, turnsLeft, forecast ?? { kind: 'steady' })
   // Token pressure counts even when the percent of a 1M window looks small.
   if (zone === 'red' && mood !== 'sleep') mood = 'alarm'
   else if (zone === 'amber' && mood === 'happy') mood = 'focus'
-  return { mood, turnsLeft, forecast, zone }
+  return { mood, turnsLeft, forecast, zone, plan: kind }
 }
 
 /**
  * Appends one usage sample to `historyAtom`, keeping the last `MAX_SAMPLES`. `isTurn` marks a
  * sample taken when the context changed (a reply), which the runway forecast counts as a turn;
- * a reading with neither a context nor a five-hour percent is dropped as carrying nothing.
+ * `spend` is the month's spend against its cap (percent), where usage is billed by the token. A
+ * reading with no context, five-hour or spend percent is dropped as carrying nothing.
  */
-async function recordSample($: EngineInterface, usage: HudUsage, isTurn: boolean): Promise<void> {
+async function recordSample($: EngineInterface, usage: HudUsage, isTurn: boolean, spend?: number): Promise<void> {
   const five = usage.limits.find(l => l.kind === 'five_hour')?.percentUsed
-  if (usage.percent === undefined && five === undefined) return
-  const sample: HudSample = { t: await $.clock.now(), ctx: usage.percent, five, isTurn }
+  if (usage.percent === undefined && five === undefined && spend === undefined) return
+  const sample: HudSample = { t: await $.clock.now(), ctx: usage.percent, five, ...(spend === undefined ? {} : { spend }), isTurn }
   await update($, historyAtom, list => [...list, sample].slice(-MAX_SAMPLES))
+}
+
+/** The month's spend against its cap (percent) for a sample, where the session is billed by the token; else undefined. */
+async function spendSample($: EngineInterface, usage: HudUsage): Promise<number | undefined> {
+  const plan = await read($, planAtom)
+  return planKind(usage.limits, plan, usage.costUsd) === 'metered' ? spendPercent(plan.spend) : undefined
 }
 
 /**
@@ -517,8 +605,8 @@ async function recordSample($: EngineInterface, usage: HudUsage, isTurn: boolean
  * not drawn) skips the reopen too, since there is nothing to reopen.
  */
 async function blink($: EngineInterface): Promise<void> {
-  const [usage, history] = await Promise.all([read($, usageAtom), read($, historyAtom)])
-  const { mood } = assess(usage, history, await $.clock.now())
+  const [usage, history, plan] = await Promise.all([read($, usageAtom), read($, historyAtom), read($, planAtom)])
+  const { mood } = assess(usage, history, await $.clock.now(), plan)
   if (mood === 'sleep') return
   const shut = await $.ui.blit({ requestId: PANE, key: 'aria', cells: ariaCells(mood, true) })
   if (shut.deny !== undefined) return
@@ -1480,8 +1568,9 @@ async function procsTick($: EngineInterface): Promise<void> {
 
 /**
  * Starts over for a new conversation in the same process: its own id and name, and none of the
- * old one's history. Clears samples, cache turns, the prefix, the Flight, and the Prep compact draft;
- * keeps what belongs to the folder or machine (git, usage, processes, the tab), and the module `let`s tied to the old conversation are dropped.
+ * old one's history. Clears samples, cache turns, the prefix, the Flight, the Prep compact draft
+ * and the token count; keeps what belongs to the folder, machine or account (git, usage, the
+ * plan, processes, the tab), and the module `let`s tied to the old conversation are dropped.
  */
 async function resetConversation($: EngineInterface, id: string): Promise<void> {
   namePath = undefined
@@ -1496,12 +1585,14 @@ async function resetConversation($: EngineInterface, id: string): Promise<void> 
   await update($, prefixAtom, (): HudPrefix => ({ reason: '', at: 0, isPending: false }))
   await update($, flightAtom, (): HudFlight => ({ turnId: '', startedAt: 0, calls: [] }))
   await update($, draftAtom, (): HudDraft => ({ status: 'idle', items: [] }))
+  await update($, tokensAtom, (): HudTokens => ({ ...EMPTY_TOKENS, since: now }))
 }
 
 /**
  * The 15 s meta tick: refreshes the minute, model, folder and prompt count, notices a new
  * conversation id (a /clear or resume) and resets the HUD for it, then re-reads the session's
- * name. Also run on demand by `/hud` and one second after a /clear.
+ * name and, once the config file has changed, the plan. Also run on demand by `/hud` and one
+ * second after a /clear.
  */
 async function tick($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
@@ -1517,6 +1608,8 @@ async function tick($: EngineInterface): Promise<void> {
   if (id !== '' && id !== (await read($, metaAtom)).id) await resetConversation($, id)
   // Best effort: the name keeps its last reading when nothing can be read.
   await refreshName($, id).catch(() => undefined)
+  // Claude Code refreshes its cached usage reading on its own; a stat a tick notices when it has.
+  await refreshPlan($).catch(() => undefined)
 }
 
 /**
@@ -1569,6 +1662,8 @@ type PaneView = {
   commits: HudCommits
   skills: HudSkills
   release: HudReleaseNotes
+  plan: HudPlan
+  tokens: HudTokens
 }
 
 /** Text a rule carries after its label, each a space after what came before: in the rule's color and bold unless it says otherwise. */
@@ -1703,20 +1798,35 @@ function atBreakpoint(v: PaneView): boolean {
 }
 
 /**
- * Beside the mascot, the conductor's words: her name and her mood line on one row, the 5-hour
- * window's forecast in words under it (once there is a 5-hour limit), then the two trend bars,
- * all within her height; what to do about it is the dispatcher's, on the band atop the line. Her
- * text column is what the mascot and its 2-column margin leave (at least 12); the trend Raster
- * gives 4 columns to the `ctx`/`5h` labels and their margin, and caps at 48.
+ * The forecast row under ARIA's mood, in words: the 5-hour window's on a subscription with a
+ * 5-hour limit, the month's spend cap's where usage is billed by the token and there is a cap;
+ * undefined for neither.
+ */
+function forecastWords(v: PaneView, assessment: Assessment): string | undefined {
+  const { forecast } = assessment
+  if (forecast === undefined) return undefined
+  if (assessment.plan === 'metered') return spendLine(forecast)
+  return v.usage.limits.some(l => l.kind === 'five_hour') ? forecastLine(forecast) : undefined
+}
+
+/**
+ * Beside the mascot, the conductor's words: her name and her mood line on one row, the forecast
+ * of the limit that runs out in words under it (`forecastWords`), then that limit's trend bar,
+ * all within her height; what to do about it is the dispatcher's, on the band atop the line.
+ * The context has no bar here: the train shows it. Her text column is what the mascot and its
+ * 2-column margin leave (at least 12); the trend Raster gives 3 columns to the `5h` (or `$`)
+ * label and its margin, and caps at 48.
  */
 function renderAriaText(v: PaneView, assessment: Assessment): RenderElement {
   const { Box, Text } = v.ui
   const { history, isTerminal, Raster } = v
   const { mood, forecast } = assessment
-  const trendColumns = Math.max(6, Math.min(48, ariaColumn(v) - 4))
-  const hasFive = v.usage.limits.some(l => l.kind === 'five_hour')
+  const trendColumns = Math.max(6, Math.min(48, ariaColumn(v) - 3))
+  // Two readings to draw a line, and a Raster, which only the terminal has.
+  const isTrend = isTerminal && Raster !== undefined && history.filter(s => s.five !== undefined || s.spend !== undefined).length >= 2
+  const words = forecastWords(v, assessment)
   // Running out is the dispatcher's colours: red within the hour, amber later; any other pace is quiet.
-  const forecastHex = forecast.kind !== 'hits' ? undefined : forecast.ms <= 60 * 60_000 ? '#f85149' : '#d29922'
+  const forecastHex = forecast?.kind !== 'hits' ? undefined : forecast.ms <= 60 * 60_000 ? '#f85149' : '#d29922'
   return (
     <Box flexDirection="column">
       <Box key="aria-mood">
@@ -1728,21 +1838,19 @@ function renderAriaText(v: PaneView, assessment: Assessment): RenderElement {
           <Text color={MOOD_HEX[mood]}>{moodLine(mood)}</Text>
         </Text>
       </Box>
-      {hasFive && (
+      {words !== undefined && (
         <Box key="aria-forecast">
           <Text color={forecastHex} dimColor={forecastHex === undefined} wrap="truncate-end">
-            {forecastLine(forecast)}
+            {words}
           </Text>
         </Box>
       )}
-      {/* Trend bars need two samples to draw a line, and a Raster, which only the terminal has. */}
-      {isTerminal && history.length >= 2 && Raster !== undefined && (
-        <Box flexDirection="row">
-          <Box flexDirection="column" marginRight={1}>
-            <Text dimColor>ctx</Text>
-            <Text dimColor>5h</Text>
+      {isTrend && Raster !== undefined && (
+        <Box key="aria-trend" flexDirection="row">
+          <Box width={2} marginRight={1}>
+            <Text dimColor>{assessment.plan === 'metered' ? '$' : '5h'}</Text>
           </Box>
-          <Raster key="trend" columns={trendColumns} rows={2} cells={trendCells(history, trendColumns)} />
+          <Raster key="trend" columns={trendColumns} rows={1} cells={trendCells(history, trendColumns)} />
         </Box>
       )}
     </Box>
@@ -2008,8 +2116,15 @@ function dispatchInput(v: PaneView, assessment: Assessment): DispatchInput {
   const last = cache.at(-1)
   const leftMs = cacheWarmth(cache, liveNow) * CACHE_TTL_MS
   const stale = v.procs.list.filter(p => isStale(p, liveNow))
+  // The limit that runs out: the month's spend cap where usage is billed by the token, else the 5-hour window.
+  const limit =
+    forecast?.kind !== 'hits'
+      ? undefined
+      : assessment.plan === 'metered'
+        ? { ms: forecast.ms, resetsInMs: monthSpan(v.now).end - v.now, name: 'cap' }
+        : { ms: forecast.ms, resetsInMs: five?.resetsAt === undefined ? undefined : Date.parse(five.resetsAt) - v.now }
   return {
-    limit: forecast.kind === 'hits' ? { ms: forecast.ms, resetsInMs: five?.resetsAt === undefined ? undefined : Date.parse(five.resetsAt) - v.now } : undefined,
+    limit,
     cache: last !== undefined && !isReplying(flight) && leftMs > 0 ? { leftMs, tokens: last.read + last.write } : undefined,
     advice: adviceFor(assessment.zone, atBreakpoint(v), usage.tokens ?? 0),
     uncommitted: git.isRepo ? { files: git.files.length, lines: git.linesAdded + git.linesRemoved } : { files: 0, lines: 0 },
@@ -2067,30 +2182,122 @@ function renderBand($: EngineInterface, v: PaneView, assessment: Assessment): Re
   )
 }
 
+/** One limit on a row of its own: its short name, a 10-cell meter, its share, and when it resets. */
+function limitRow(v: PaneView, l: HudLimit): RenderElement {
+  const { Text } = v.ui
+  const b = bar(l.percentUsed, 10)
+  return (
+    <Text key={l.kind} wrap="truncate-end">
+      {`${limitName(l.kind, l.label)} `}
+      <Text color={limitColor(l.percentUsed)}>{'▰'.repeat(b.full.length)}</Text>
+      <Text dimColor>{'▱'.repeat(b.empty.length)}</Text>
+      <Text bold>{` ${String(l.percentUsed).padStart(3)}%`}</Text>
+      {l.resetsAt !== undefined && <Text dimColor>{`  ↻ ${formatSpan(Date.parse(l.resetsAt) - v.now)}`}</Text>}
+    </Text>
+  )
+}
+
 /**
- * Each rate limit on a row of its own: its short name, a 10-cell meter, its share, and when it
- * resets; or a word that there is no reading yet.
+ * The month's spend: against its cap as a meter like a limit's, its share, and the amounts
+ * (`cap ▰▱▱▱▱▱▱▱▱▱   4%  $6.64/$180`); with no cap, the amount alone; undefined with no spend.
+ */
+function spendRow(v: PaneView): RenderElement | undefined {
+  const { Box, Text } = v.ui
+  const spend = v.plan.spend
+  if (spend === undefined) return undefined
+  const used = formatMoney(spend.used, spend.currency)
+  const percent = spendPercent(spend)
+  if (percent === undefined || spend.cap === undefined) {
+    return (
+      <Box key="spend">
+        <Text wrap="truncate-end">
+          <Text dimColor>this month </Text>
+          <Text bold>{used}</Text>
+        </Text>
+      </Box>
+    )
+  }
+  const b = bar(percent, 10)
+  return (
+    <Box key="spend">
+      <Text wrap="truncate-end">
+        {'cap '}
+        <Text color={limitColor(percent)}>{'▰'.repeat(b.full.length)}</Text>
+        <Text dimColor>{'▱'.repeat(b.empty.length)}</Text>
+        <Text bold>{` ${String(Math.round(percent)).padStart(3)}%`}</Text>
+        <Text dimColor>{`  ${used}/${formatMoney(spend.cap, spend.currency)}`}</Text>
+      </Text>
+    </Box>
+  )
+}
+
+/**
+ * The rows where usage is billed by the token, in place of a subscription's limits: the plan in
+ * a word and how long ago its reading was taken (`Enterprise · read 5m ago`), the month's spend
+ * against its cap, any
+ * window the engine still reports (a gateway's spend limit), what the session has cost and
+ * costs an hour, and the tokens its replies were answered over and wrote, the cache's apart.
+ */
+function renderMetered(v: PaneView): RenderElement {
+  const { Box, Text } = v.ui
+  const { plan, usage, tokens, meta, now } = v
+  const rate = burnRate(usage.costUsd, meta.startedAt, now)
+  // Now moves by the minute, so a reading taken since reads as just now rather than 0m.
+  const age = plan.fetchedAt <= 0 ? '' : now - plan.fetchedAt < 60_000 ? ' · read just now' : ` · read ${formatSpan(now - plan.fetchedAt)} ago`
+  const isCounted = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite > 0
+  return (
+    <Box flexDirection="column">
+      <Box key="plan-kind">
+        <Text dimColor wrap="truncate-end">{`${planLabel(plan.orgType)}${age}`}</Text>
+      </Box>
+      {spendRow(v)}
+      {usage.limits.map(l => limitRow(v, l))}
+      {usage.costUsd !== undefined && (
+        <Box key="burn">
+          <Text wrap="truncate-end">
+            <Text dimColor>session </Text>
+            <Text color="#d29922">{formatMoney(usage.costUsd)}</Text>
+            {rate !== undefined && <Text dimColor> · </Text>}
+            {rate !== undefined && <Text>{`${formatMoney(rate)}/h`}</Text>}
+          </Text>
+        </Box>
+      )}
+      {isCounted && (
+        <Box key="tokens-io">
+          <Text wrap="truncate-end">
+            <Text dimColor>tokens in </Text>
+            <Text>{formatTokens(tokens.input)}</Text>
+            <Text dimColor> · out </Text>
+            <Text>{formatTokens(tokens.output)}</Text>
+          </Text>
+        </Box>
+      )}
+      {isCounted && (
+        <Box key="tokens-cache">
+          <Text wrap="truncate-end">
+            <Text dimColor>cache read </Text>
+            <Text>{formatTokens(tokens.cacheRead)}</Text>
+            <Text dimColor> · write </Text>
+            <Text>{formatTokens(tokens.cacheWrite)}</Text>
+          </Text>
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+/**
+ * The limits under the model, by what the session is billed by. On a subscription each limit on
+ * a row of its own (`limitRows`: the engine's windows, those the reading adds before the first
+ * reply, and the weekly Fable limit); where usage is billed by the token, `renderMetered`;
+ * before anything says, a word that there is no reading yet.
  */
 function renderLimits(v: PaneView): RenderElement {
   const { Box, Text } = v.ui
-  const { usage } = v
-  if (usage.limits.length === 0) return <Text dimColor>No limit reading yet.</Text>
-  return (
-    <Box flexDirection="column">
-      {usage.limits.map(l => {
-        const b = bar(l.percentUsed, 10)
-        return (
-          <Text key={l.kind} wrap="truncate-end">
-            {`${limitName(l.kind)} `}
-            <Text color={limitColor(l.percentUsed)}>{'▰'.repeat(b.full.length)}</Text>
-            <Text dimColor>{'▱'.repeat(b.empty.length)}</Text>
-            <Text bold>{` ${String(l.percentUsed).padStart(3)}%`}</Text>
-            {l.resetsAt !== undefined && <Text dimColor>{`  ↻ ${formatSpan(Date.parse(l.resetsAt) - v.now)}`}</Text>}
-          </Text>
-        )
-      })}
-    </Box>
-  )
+  if (planKind(v.usage.limits, v.plan, v.usage.costUsd) === 'metered') return renderMetered(v)
+  const rows = limitRows(v.usage.limits, v.plan)
+  if (rows.length === 0) return <Text dimColor>No limit reading yet.</Text>
+  return <Box flexDirection="column">{rows.map(l => limitRow(v, l))}</Box>
 }
 
 /**
@@ -2217,8 +2424,8 @@ function contextTone(v: PaneView): string | undefined {
  * CONTEXT at its start and COMPACT over its end, a row with `▼` and the reading over YOU ARE
  * HERE, then the track from 0 by the corner to the terminus `◎` RIGHT_PAD short of the edge,
  * solid up to the marker `◆` and dotted after, the stops ticked on it where their tokens fall;
- * under it each stop's tokens, and how many turns off each stop ahead is once there is a
- * forecast. The marker slides right as the context fills, so nothing above or below it moves.
+ * under it each stop's tokens. The marker slides right as the context fills, so nothing above
+ * or below it moves.
  * Under the track, where labels would touch, the terminus and 0 keep theirs over the stops'.
  */
 function renderCurl(v: PaneView): RenderElement {
@@ -2252,18 +2459,6 @@ function renderCurl(v: PaneView): RenderElement {
           [{ key: 'end', start: span - endLabel.length, text: endLabel }],
           [{ key: 'zero', start: 0, text: '0' }],
           ...[...stops.passed, ...stops.ahead].map(s => centred(`stop-${s}`, cellOf(s), formatTokens(s))),
-        ])
-      : []
-  const turnsTo = (tokens: number) => (usage.window > 0 ? turnsToCompact(v.history, (tokens / usage.window) * 100) : undefined)
-  const endTurns = isPast ? undefined : turnsTo(end)
-  const turnsRow =
-    end > 0
-      ? fitRow(span, [
-          ...(endTurns === undefined || endTurns === 0 ? [] : [[{ key: 'end', start: span - `≈${endTurns}`.length, text: `≈${endTurns}` }]]),
-          ...stops.ahead.flatMap(s => {
-            const turns = turnsTo(s)
-            return turns === undefined || turns === 0 ? [] : [centred(`stop-${s}`, cellOf(s), `≈${turns}`)]
-          }),
         ])
       : []
   const passedStops = new Set(stops.passed.map(s => `stop-${s}`))
@@ -2300,7 +2495,6 @@ function renderCurl(v: PaneView): RenderElement {
         </Text>
       </Box>
       {tokenRow.length > 0 && curlRow(v, 'curl-tokens', <Text>{'  '}</Text>, tokenRow, tokenStyle)}
-      {turnsRow.length > 0 && curlRow(v, 'curl-turns', <Text>{'  '}</Text>, turnsRow, () => ({ dimColor: true }))}
     </Box>
   )
 }
@@ -2440,7 +2634,7 @@ function renderPlate($: EngineInterface, v: PaneView): RenderElement {
 
 /**
  * The Hub tab, a transit line: a band with the runway, then stations down one track from the
- * working dir (its origin), Claude (its version, model and limits), the session, git as a loop
+ * working dir (its origin, on one row where the path fits), Claude (its version, model and limits), the session, git as a loop
  * off the line, then the context's stretch curling off under it and across the pane, from 0 to
  * the COMPACT terminus, YOU ARE HERE sliding along it as the context fills. Under the curl, in a
  * place of their own, the context bar and ARIA, the conductor.
@@ -2453,13 +2647,18 @@ function renderHub($: EngineInterface, v: PaneView): RenderElement {
   const hv: PaneView = { ...v, inner: v.width - TRACK_INDENT }
   // Under the curl the bar spans the track, from its corner to its terminus.
   const cv: PaneView = { ...v, inner: v.width - RIGHT_PAD - 1 }
-  const assessment = assess(usage, v.history, v.now)
+  const assessment = assess(usage, v.history, v.now, v.plan)
   const { head, tail } = dirParts(tildePath(meta.cwd, meta.home ?? ''))
+  // The whole path on the station's row when it fits there, the folders above dim and its own
+  // name bold; else its name alone, and the folders above on the track under it.
+  const isOneRow = head.length + tail.length <= v.width - RIGHT_PAD - TRACK_INDENT
   return (
     <Box flexDirection="column">
       {renderBand($, v, assessment)}
-      {station(v, '◉', [{ text: tail || '…' }])}
-      {head !== '' &&
+      {isOneRow
+        ? station(v, '◉', [...(head === '' ? [] : [{ text: head, isDim: true }]), { text: tail || '…' }])
+        : station(v, '◉', [{ text: tail || '…' }])}
+      {!isOneRow &&
         segment(
           hv,
           <Text dimColor wrap="truncate-start">
@@ -3070,8 +3269,12 @@ export const register: Register = on => {
     })
     // The breakdown is an estimate the engine may not have yet; without it the bar still draws.
     await setUsage($, { ...toUsage(usage), ...(await readBreakdown($).catch(() => ({}))) })
+    // Before the seed sample, so a session billed by the token seeds its spend too.
+    await refreshPlan($).catch(() => undefined)
+    // Counting starts now; a count kept across a reload goes on from where it was.
+    await update($, tokensAtom, t => (t.since > 0 ? t : { ...t, since: usage.startedAt }))
     // One seed sample so ARIA has a reading; a history kept across a reload is not doubled.
-    if ((await read($, historyAtom)).length === 0) await recordSample($, toUsage(usage), false)
+    if ((await read($, historyAtom)).length === 0) await recordSample($, toUsage(usage), false, await spendSample($, toUsage(usage)))
     // Fire and forget from here on: none of this may hold up the session's start, and each
     // swallows its own failures. A hot reload cancels these timers with the old module.
     void tick($)
@@ -3177,10 +3380,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A reply ends: close its Flight, record its cache split, settle a pending re-cache warning and
-  // re-read git. Subagent turns (an `agentId`) are skipped: their cache and timings are not the
-  // conversation's. Always passes on.
+  // A reply ends: count its tokens, subagents' included, as the session's cost counts them. Then
+  // for the main conversation's alone, close its Flight, record its cache split, settle a pending
+  // re-cache warning and re-read git: a subagent's cache and timings are not the conversation's.
+  // Always passes on.
   on('turn.complete', async ($, e, next) => {
+    const { usage } = e
+    if (usage !== undefined) await update($, tokensAtom, t => addTokens(t, usage))
     if (e.agentId === undefined) {
       // Every report of this reply's skill fires is in: what the other report never matched goes.
       promptNoted.clear()
@@ -3267,7 +3473,7 @@ export const register: Register = on => {
     const kept = { parts: previous.parts, compactAt: previous.compactAt, compactAtTokens: previous.compactAtTokens, skills: previous.skills }
     const breakdown = e.changed.includes('context') ? await readBreakdown($).catch(() => kept) : kept
     await setUsage($, { ...toUsage(e), ...breakdown })
-    await recordSample($, toUsage(e), e.changed.includes('context'))
+    await recordSample($, toUsage(e), e.changed.includes('context'), await spendSample($, toUsage(e)))
 
     return next(e)
   })
@@ -3450,7 +3656,7 @@ export const register: Register = on => {
   // so any change redraws it. It owns its pane outright, so it draws and never calls next.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
-    const [git, usage, meta, history, saved, cache, flight, clock, procs, confirmPid, dispatch, prefix, commits, skills, release] = await Promise.all([
+    const [git, usage, meta, history, saved, cache, flight, clock, procs, confirmPid, dispatch, prefix, commits, skills, release, plan, tokens] = await Promise.all([
       read($, gitAtom),
       read($, usageAtom),
       read($, metaAtom),
@@ -3466,6 +3672,8 @@ export const register: Register = on => {
       read($, commitsAtom),
       read($, skillsAtom),
       read($, releaseAtom),
+      read($, planAtom),
+      read($, tokensAtom),
     ])
     // A tab saved by an older HUD (Gates, Cache, Flight) may no longer be one: the Hub stands in.
     const tab: HudTab = saved === 'news' || TABS.some(([id]) => id === saved) ? saved : 'hub'
@@ -3493,6 +3701,8 @@ export const register: Register = on => {
       commits,
       skills,
       release,
+      plan,
+      tokens,
     }
 
     return (

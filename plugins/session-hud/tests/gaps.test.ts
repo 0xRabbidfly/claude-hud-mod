@@ -307,12 +307,15 @@ test('the mood reads either signal alone, and no turn yet means no runway', () =
   expect(turnsToCompact(samples({ ctx: undefined }, { five: 20 }))).toBeUndefined()
 })
 
-test('the trend carries a missing reading forward and leaves a row blank until its first one', () => {
-  const cells = cellsOf(trendCells(samples({ ctx: 10 }, { five: 20 }), 2))
-  const [ctxFirst, ctxSecond, fiveFirst, fiveSecond] = cells
-  expect(ctxSecond).toEqual(ctxFirst)
-  expect(fiveFirst).toEqual([0x20, DEFAULT_COLOR, DEFAULT_COLOR])
-  expect(fiveSecond![0]).not.toBe(0x20)
+test('the trend is the limit alone: blank until its first reading, which a sample without one carries forward', () => {
+  const [first, second, third] = cellsOf(trendCells(samples({ ctx: 10 }, { five: 20 }, { ctx: 30 }), 3))
+  // a context reading alone draws nothing: the context is the train's to show
+  expect(first).toEqual([0x20, DEFAULT_COLOR, DEFAULT_COLOR])
+  expect(second![0]).not.toBe(0x20)
+  expect(third).toEqual(second)
+  // where usage is billed by the token, the spend against the cap is the row
+  const [spent] = cellsOf(trendCells([{ t: 0, spend: 50, isTurn: false }], 1))
+  expect(spent![0]).toBe(0x2581 + 4)
 })
 
 // ---------------------------------------------------------------- compaction

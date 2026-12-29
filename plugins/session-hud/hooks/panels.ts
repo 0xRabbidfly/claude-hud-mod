@@ -503,8 +503,12 @@ export type Dispatch = { key: string; text: string; hex: string; action?: Dispat
 
 /** What the dispatcher weighs, gathered by the Hub. */
 export type DispatchInput = {
-  /** When the 5-hour window runs out at the recent pace, and when it resets, in ms from now; undefined when it will not. */
-  limit?: { ms: number; resetsInMs?: number }
+  /**
+   * When the limit that runs out does so at the recent pace, and when it resets, in ms from now;
+   * undefined when it will not. `name` says which: the 5-hour window (`5h limit`, the default),
+   * or where usage is billed by the token, the month's spend cap (`cap`).
+   */
+  limit?: { ms: number; resetsInMs?: number; name?: string }
   /** How long the cache stays warm, in ms, and the prefix it would re-cache, in tokens; undefined while cold or a reply keeps it warm. */
   cache?: { leftMs: number; tokens: number }
   /** The compaction advice, as `adviceFor` gives it. */
@@ -538,7 +542,7 @@ export function dispatches(d: DispatchInput): Dispatch[] {
       ? undefined
       : {
           key: 'limit',
-          text: `5h limit in ~${formatSpan(d.limit.ms)}${d.limit.resetsInMs === undefined ? '' : ` · resets ${formatSpan(d.limit.resetsInMs)}`}`,
+          text: `${d.limit.name ?? '5h limit'} ${d.limit.ms <= 0 ? 'reached' : `in ~${formatSpan(d.limit.ms)}`}${d.limit.resetsInMs === undefined ? '' : ` · resets ${formatSpan(d.limit.resetsInMs)}`}`,
           hex: d.limit.ms <= LIMIT_SOON_MS ? FAIL_HEX : AMBER_HEX,
         }
   const isSoon = limit?.hex === FAIL_HEX
