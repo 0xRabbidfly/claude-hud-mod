@@ -71,13 +71,15 @@ function windowIn(kind: string, value: unknown, label?: string): HudLimit | unde
 }
 
 /**
- * One entry of the reading's list of per-model limits, which names its model by a label the
- * server supplies (`Fable`): its window, keyed `seven_day_<label>`. Undefined for an entry with
- * no label or no figure. The figure may sit on the entry itself or in a `window` under it.
+ * One entry of the reading's list of limits, as a per-model one: its window, keyed
+ * `seven_day_<label>` by the label the server supplies for the model (`Fable`), which sits on the
+ * entry or under `scope.model`. Undefined for an entry with no figure or no label, as the list's
+ * session and all-models limits are. The figure may sit on the entry itself or in a `window` under it.
  */
 function bucketIn(entry: unknown): HudLimit | undefined {
   if (!isFields(entry)) return undefined
-  const label = textIn(entry.label) ?? textIn(entry.display_name) ?? textIn(entry.name) ?? textIn(entry.model)
+  const model = isFields(entry.scope) && isFields(entry.scope.model) ? entry.scope.model : {}
+  const label = textIn(entry.label) ?? textIn(entry.display_name) ?? textIn(entry.name) ?? textIn(entry.model) ?? textIn(model.display_name)
   if (label === undefined) return undefined
   const kind = `seven_day_${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
   return windowIn(kind, isFields(entry.window) ? entry.window : entry, label)

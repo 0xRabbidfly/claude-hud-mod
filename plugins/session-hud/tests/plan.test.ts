@@ -123,6 +123,31 @@ test('a subscription: its windows in the Hub order, and the per-model limit by t
   expect(planKind([], plan, undefined)).toBe('subscription')
 })
 
+test('the per-model weekly limit named under its scope, as the server lists it beside the session and weekly ones', () => {
+  const resets_at = new Date(NOW + 3 * DAY).toISOString()
+  const utilization = {
+    ...NULL_WINDOWS,
+    five_hour: { utilization: 2, resets_at },
+    seven_day: { utilization: 81, resets_at },
+    limits: [
+      { kind: 'session', group: 'session', percent: 2, resets_at, scope: null },
+      { kind: 'weekly_all', group: 'weekly', percent: 81, resets_at, scope: null },
+      { kind: 'weekly_scoped', group: 'weekly', percent: 35, resets_at, scope: { model: { id: null, display_name: 'Fable' }, surface: null } },
+      // scoped to something other than a model: no name to show it by
+      { kind: 'weekly_scoped', group: 'weekly', percent: 9, resets_at, scope: { model: null, surface: 'web' } },
+    ],
+  }
+  const plan = planFromConfig(JSON.stringify({ cachedUsageUtilization: { utilization } }))!
+  expect(plan.buckets).toEqual([{ kind: 'seven_day_fable', percentUsed: 35, resetsAt: resets_at, label: 'Fable' }])
+  // a row of its own under the engine's two live windows
+  const live = [{ kind: 'five_hour', percentUsed: 2 }, { kind: 'seven_day', percentUsed: 81 }]
+  expect(limitRows(live, plan).map(l => [limitName(l.kind, l.label), l.percentUsed])).toEqual([
+    ['5h', 2],
+    ['7d', 81],
+    ['7d fable', 35],
+  ])
+})
+
 test('a reading for another account, no reading, or text that is not a config read as nothing to go by', () => {
   const switched = { ...SUBSCRIPTION, oauthAccount: { accountUuid: 'acc-3', organizationType: 'claude_team' } }
   expect(planFromConfig(JSON.stringify(switched))).toEqual({ ...EMPTY_PLAN, orgType: 'claude_team' })
