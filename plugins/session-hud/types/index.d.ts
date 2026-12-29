@@ -99,10 +99,10 @@ export type HudPlan = {
 
 /**
  * The tokens the session's replies were answered over and wrote, its subagents' included, as
- * the API reported each reply: uncached input, output, and the input the prompt cache served and
- * took. `since` is when the HUD began counting (a reload keeps it, a /clear starts it over).
+ * the API reported each reply: uncached input and output. `since` is when the HUD began counting
+ * (a reload keeps it, a /clear starts it over).
  */
-export type HudTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; since: number }
+export type HudTokens = { input: number; output: number; since: number }
 
 /** One used category of the context window, as /context names it. */
 export type HudPart = { name: string; tokens: number }

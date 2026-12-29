@@ -515,19 +515,6 @@ test('an empty board says so', async $ => {
   await ui.unmount()
 })
 
-test('a working dir too long for one row takes two: its name on the station, its folders on the track', async ($, on) => {
-  on('state.get', ($, e, next) => {
-    if (e.key !== 'meta') return next(e)
-    const meta = { cwd: 'C:/src/clients/northwind/platform/services/billing-api', id: '', name: '', model: 'm', effort: 'high', version: '', latest: '', committedAt: 0, startedAt: 0, turns: 1, minute: 0 }
-    return { value: { value: meta, version: 1 } }
-  })
-  const ui = await $.ui.mount({ plugin: 'session-hud', surface: 'terminal', component: 'Pane', requestId: 'session-hud', props: PANE_PROPS })
-  expect(await ui.find({ type: 'Text', text: /^ ◉━ billing-api$/ })).toBeDefined()
-  const folders = await ui.find({ type: 'Text', text: /^C:\/src\/clients\/northwind\/platform\/services\/$/ })
-  expect(folders?.props).toMatchObject({ dimColor: true, wrap: 'truncate-start' })
-  await ui.unmount()
-})
-
 test('the transit rows fit a 40-column sidebar, so the version and the id are never cut', async ($, on) => {
   const now = Date.parse('2026-10-04T12:00:00.000Z')
   mock.clock(on, { now })
@@ -589,9 +576,9 @@ test('the transit rows fit a 40-column sidebar, so the version and the id are ne
   })
   const ui = await $.ui.mount({ plugin: 'session-hud', surface: 'terminal', component: 'Pane', requestId: 'session-hud', props: PANE_PROPS })
 
-  // the origin is the working dir on one row when it fits, home as a tilde: the folders above it
-  // dim, its own name bold
-  expect(await ui.find({ type: 'Text', text: ' ◉━ ~/Projects/claude-plugins' })).toBeDefined()
+  // the origin is the working dir's own name, bold; the folders above it ride the track, dim,
+  // home as a tilde
+  expect(await ui.find({ type: 'Text', text: /^ ◉━ claude-plugins$/ })).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^~\/Projects\/$/ }))?.props.dimColor).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^claude-plugins$/ }))?.props.bold).toBe(true)
   expect(await ui.find({ type: 'Text', text: /C:\/Users\/me/ })).toBeUndefined()

@@ -11,8 +11,8 @@
  * not know reads as nothing. Only the plan and usage fields are read: never a name or an email.
  *
  * Then the arithmetic the Hub draws from it: which kind of plan the session is on, its limit
- * rows, the spend meter, the month's pace against the cap, the session's burn rate and its token
- * totals. Nothing here touches the engine.
+ * rows, the spend meter, the month's pace against the cap, and the session's token totals.
+ * Nothing here touches the engine.
  */
 import type { HudLimit, HudPlan, HudSpend, HudTokens } from '../types'
 import type { LimitForecast } from './aria'
@@ -22,7 +22,7 @@ import { formatSpan } from './lib'
 export const EMPTY_PLAN: HudPlan = { hasReading: false, fetchedAt: 0, orgType: '', windows: [], buckets: [] }
 
 /** No tokens counted yet. */
-export const EMPTY_TOKENS: HudTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, since: 0 }
+export const EMPTY_TOKENS: HudTokens = { input: 0, output: 0, since: 0 }
 
 /**
  * The window the engine keeps a per-model weekly limit in: Fable's, on a plan that has one. The
@@ -233,26 +233,12 @@ export function spendLine(forecast: LimitForecast): string {
   return 'cap learning the pace'
 }
 
-/**
- * The session's cost an hour so far, in dollars. Undefined with no cost, and in the session's
- * first five minutes, when a single reply would read as a rate.
- */
-export function burnRate(costUsd: number | undefined, startedAt: number, now: number): number | undefined {
-  if (costUsd === undefined || startedAt <= 0 || now - startedAt < 5 * 60_000) return undefined
-  return costUsd / ((now - startedAt) / 3_600_000)
-}
-
 /** `total` with one reply's API usage added; a field the usage leaves out counts as none, never NaN. */
-export function addTokens(
-  total: HudTokens,
-  usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number },
-): HudTokens {
+export function addTokens(total: HudTokens, usage: { input_tokens?: number; output_tokens?: number }): HudTokens {
   return {
     ...total,
     input: total.input + (usage.input_tokens || 0),
     output: total.output + (usage.output_tokens || 0),
-    cacheRead: total.cacheRead + (usage.cache_read_input_tokens || 0),
-    cacheWrite: total.cacheWrite + (usage.cache_creation_input_tokens || 0),
   }
 }
 

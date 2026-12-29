@@ -337,14 +337,14 @@ test('the hub is a transit line: a band, stations down one track, the context as
   // whole station rows, not the glyph spans inside them
   const stations = (await ui.findAll({ type: 'Text', text: /^ [◉○◇◆◎]━ / })).filter(t => t.text.length > 4)
   expect(stations.map(t => t.text.slice(4).split(/ {2,}/)[0]?.trimEnd())).toEqual([
-    'C:/work/site',
+    'site',
     'CLAUDE',
+    'Plan Status',
     'not a git repository',
   ])
   for (const station of stations) expect((station.children[0] as Node).props.color).toBe(LINE)
-  // the origin is the working dir on one row when it fits, its folders dim before its name: the
-  // ◉ says the line starts there
-  expect(stations[0]?.text).toBe(' ◉━ C:/work/site')
+  // the origin is the working dir's name alone: the ◉ says the line starts there
+  expect(stations[0]?.text).toBe(' ◉━ site')
   // under git the line curls across the pane, CONTEXT at its start and the COMPACT terminus at
   // its end; before any reading the marker waits at the corner and the track is all ahead
   const names = await ui.find({ key: 'curl-names' })
@@ -360,7 +360,7 @@ test('the hub is a transit line: a band, stations down one track, the context as
   // Claude's version, a button that opens what is new in it
   expect((await ui.find({ key: 'claude-version' }))?.props).toMatchObject({ label: '2.1.300', plain: true })
 
-  // between stations, the track: under CLAUDE and the session (the origin fits on one row)
+  // between stations, the track: under the origin, CLAUDE, Plan Status and the session
   const segments = (await ui.findAll({ type: 'Box' })).filter(b => b.props.position === 'relative')
   const tracks = segments.map(seg => {
     expect(seg.props).toMatchObject({ overflow: 'hidden', paddingLeft: 4, flexDirection: 'column' })
@@ -370,12 +370,12 @@ test('the hub is a transit line: a band, stations down one track, the context as
     expect(glyphs.props.color).toBe(LINE)
     return (glyphs.children as string[]).join('')[0]
   })
-  expect(tracks).toEqual(['┃', '┃'])
+  expect(tracks).toEqual(['┃', '┃', '┃', '┃'])
   // before the first measurement there is no window to put stops on, so nothing under the track
   expect(await ui.find({ key: 'curl-tokens' })).toBeUndefined()
 
-  // the origin's folders above its name are dim, its name bold; the model rides the track; the
-  // context bar and ARIA sit under the curl
+  // the origin's folders above it (dim) and the model ride the track, the origin's name bold on
+  // its station; the context bar and ARIA sit under the curl
   expect((await ui.find({ type: 'Text', text: /^C:\/work\/$/ }))?.props.dimColor).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^site$/ }))?.props.bold).toBe(true)
   // the model and the effort are buttons, the effort's level plain: its rank's colour shows under the pointer

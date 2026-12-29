@@ -8,7 +8,6 @@ import {
   EMPTY_PLAN,
   EMPTY_TOKENS,
   addTokens,
-  burnRate,
   formatMoney,
   limitRows,
   monthSpan,
@@ -251,13 +250,10 @@ test('the cap at the month pace: safe, hits in so long, reached, steady, learnin
   expect(spendForecast(undefined, NOW)).toBeUndefined()
 })
 
-test('the burn rate waits five minutes, and the tokens add up without NaN', () => {
-  expect(burnRate(12.5, NOW - 2 * HOUR, NOW)).toBe(6.25)
-  expect(burnRate(0.4, NOW - 4 * MIN, NOW)).toBeUndefined()
-  expect(burnRate(undefined, NOW - 2 * HOUR, NOW)).toBeUndefined()
-  const once = addTokens(EMPTY_TOKENS, { input_tokens: 1_200, output_tokens: 800, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 4_000 })
-  expect(addTokens(once, { output_tokens: 200 })).toEqual({ input: 1_200, output: 1_000, cacheRead: 90_000, cacheWrite: 4_000, since: 0 })
-  expect(addTokens(once, { input_tokens: 5 })).toEqual({ input: 1_205, output: 800, cacheRead: 90_000, cacheWrite: 4_000, since: 0 })
+test('the tokens add up without NaN, and the plan reads in a word', () => {
+  const once = addTokens(EMPTY_TOKENS, { input_tokens: 1_200, output_tokens: 800 })
+  expect(addTokens(once, { output_tokens: 200 })).toEqual({ input: 1_200, output: 1_000, since: 0 })
+  expect(addTokens(once, { input_tokens: 5 })).toEqual({ input: 1_205, output: 800, since: 0 })
   expect(planLabel('claude_enterprise')).toBe('Enterprise')
   expect(planLabel('claude_team')).toBe('Team')
   expect(planLabel('')).toBe('API')
@@ -287,24 +283,28 @@ const META = {
   minute: Math.floor(NOW / MIN),
 }
 
-test('billed by the token, the Hub shows the plan, the cap, the session cost an hour and its tokens in place of the 5h and 7d limits', async ($, on) => {
+test('billed by the token, Plan Status shows the plan, the cap and the tokens in place of the 5h and 7d limits', async ($, on) => {
   mock.clock(on, { now: NOW })
   seed(on, {
     meta: META,
     usage: { tokens: 240_000, window: 1_000_000, percent: 24, costUsd: 12.5, limits: [] },
     plan: planFromConfig(JSON.stringify(ENTERPRISE)),
-    tokens: { input: 1_200_000, output: 85_000, cacheRead: 30_000_000, cacheWrite: 2_000_000, since: NOW - 2 * HOUR },
+    tokens: { input: 1_200_000, output: 85_000, since: NOW - 2 * HOUR },
   })
   const ui = await $.ui.mount({ plugin: 'session-hud', surface: 'terminal', component: 'Pane', requestId: 'session-hud', props: PANE_PROPS })
-  const rows = await Promise.all(['plan-kind', 'spend', 'burn', 'tokens-io', 'tokens-cache'].map(key => ui.find({ key })))
+  // a stop of its own on the line, under CLAUDE's model and effort
+  expect((await ui.find({ key: 'plan-station' }))?.text).toBe(' ○━ Plan Status')
+  const rows = await Promise.all(['plan-kind', 'spend', 'tokens-io'].map(key => ui.find({ key })))
   expect(rows.map(r => r?.text)).toEqual([
     'Enterprise · read 5m ago',
     // 3.7% of ten cells rounds to none, as a limit's meter does
     'cap ▱▱▱▱▱▱▱▱▱▱   4%  $6.64/$180',
-    'session $12.50 · $6.25/h',
     'tokens in 1.2M · out 85k',
-    'cache read 30M · write 2M',
   ])
+  // the session's cost is on its own station, and the cache's tokens are not shown
+  expect(await ui.find({ key: 'burn' })).toBeUndefined()
+  expect(await ui.find({ key: 'tokens-cache' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /\$12\.50/ })).toBeDefined()
   // the rows ride the track: four columns less than the pane
   for (const row of rows) expect((row?.text ?? '').length).toBeLessThanOrEqual(PANE_PROPS.bodyColumns - 4)
   expect(await ui.find({ type: 'Text', text: /^5h / })).toBeUndefined()
@@ -326,7 +326,7 @@ test('a cap the month pace runs out turns ARIA watchful and goes on the band', a
   await ui.unmount()
 })
 
-test('on a subscription the Hub keeps the 5h and 7d limits and adds the weekly Fable limit', async ($, on) => {
+test('on a subscription Plan Status keeps the 5h and 7d limits and adds the weekly Fable limit', async ($, on) => {
   mock.clock(on, { now: NOW })
   seed(on, {
     meta: META,
@@ -343,6 +343,7 @@ test('on a subscription the Hub keeps the 5h and 7d limits and adds the weekly F
     plan: planFromConfig(JSON.stringify(SUBSCRIPTION)),
   })
   const ui = await $.ui.mount({ plugin: 'session-hud', surface: 'terminal', component: 'Pane', requestId: 'session-hud', props: PANE_PROPS })
+  expect((await ui.find({ key: 'plan-station' }))?.text).toBe(' ○━ Plan Status')
   expect((await ui.find({ type: 'Text', text: /^5h / }))?.text).toMatch(/^5h ▰+▱+  42%  ↻ 2h 05m$/)
   expect((await ui.find({ type: 'Text', text: /^7d ▰/ }))?.text).toMatch(/^7d ▰*▱+   7%  ↻ 3d 4h$/)
   expect((await ui.find({ type: 'Text', text: /^7d fable / }))?.text).toBe('7d fable ▰▰▰▰▰▰▱▱▱▱  61%  ↻ 3d 0h')
@@ -398,7 +399,6 @@ test('the meta tick reads the plan from the config file, and every reply adds it
   expect((await ui.find({ key: 'plan-kind' }))?.text).toBe('Enterprise · read 5m ago')
   expect((await ui.find({ key: 'spend' }))?.text).toBe('cap ▱▱▱▱▱▱▱▱▱▱   4%  $6.64/$180')
   expect((await ui.find({ key: 'tokens-io' }))?.text).toBe('tokens in 15k · out 16k')
-  expect((await ui.find({ key: 'tokens-cache' }))?.text).toBe('cache read 180k · write 8k')
   await ui.unmount()
 })
 

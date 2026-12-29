@@ -113,7 +113,6 @@ import {
   EMPTY_PLAN,
   EMPTY_TOKENS,
   addTokens,
-  burnRate,
   formatMoney,
   limitRows,
   monthSpan,
@@ -2234,17 +2233,15 @@ function spendRow(v: PaneView): RenderElement | undefined {
 /**
  * The rows where usage is billed by the token, in place of a subscription's limits: the plan in
  * a word and how long ago its reading was taken (`Enterprise · read 5m ago`), the month's spend
- * against its cap, any
- * window the engine still reports (a gateway's spend limit), what the session has cost and
- * costs an hour, and the tokens its replies were answered over and wrote, the cache's apart.
+ * against its cap, any window the engine still reports (a gateway's spend limit), and the tokens
+ * the session's replies were answered over and wrote. The session's cost is on its own station.
  */
 function renderMetered(v: PaneView): RenderElement {
   const { Box, Text } = v.ui
-  const { plan, usage, tokens, meta, now } = v
-  const rate = burnRate(usage.costUsd, meta.startedAt, now)
+  const { plan, usage, tokens, now } = v
   // Now moves by the minute, so a reading taken since reads as just now rather than 0m.
   const age = plan.fetchedAt <= 0 ? '' : now - plan.fetchedAt < 60_000 ? ' · read just now' : ` · read ${formatSpan(now - plan.fetchedAt)} ago`
-  const isCounted = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite > 0
+  const isCounted = tokens.input + tokens.output > 0
   return (
     <Box flexDirection="column">
       <Box key="plan-kind">
@@ -2252,16 +2249,6 @@ function renderMetered(v: PaneView): RenderElement {
       </Box>
       {spendRow(v)}
       {usage.limits.map(l => limitRow(v, l))}
-      {usage.costUsd !== undefined && (
-        <Box key="burn">
-          <Text wrap="truncate-end">
-            <Text dimColor>session </Text>
-            <Text color="#d29922">{formatMoney(usage.costUsd)}</Text>
-            {rate !== undefined && <Text dimColor> · </Text>}
-            {rate !== undefined && <Text>{`${formatMoney(rate)}/h`}</Text>}
-          </Text>
-        </Box>
-      )}
       {isCounted && (
         <Box key="tokens-io">
           <Text wrap="truncate-end">
@@ -2272,22 +2259,13 @@ function renderMetered(v: PaneView): RenderElement {
           </Text>
         </Box>
       )}
-      {isCounted && (
-        <Box key="tokens-cache">
-          <Text wrap="truncate-end">
-            <Text dimColor>cache read </Text>
-            <Text>{formatTokens(tokens.cacheRead)}</Text>
-            <Text dimColor> · write </Text>
-            <Text>{formatTokens(tokens.cacheWrite)}</Text>
-          </Text>
-        </Box>
-      )}
     </Box>
   )
 }
 
 /**
- * The limits under the model, by what the session is billed by. On a subscription each limit on
+ * What rides the track from the Plan Status station, by what the session is billed by. On a
+ * subscription each limit on
  * a row of its own (`limitRows`: the engine's windows, those the reading adds before the first
  * reply, and the weekly Fable limit); where usage is billed by the token, `renderMetered`;
  * before anything says, a word that there is no reading yet.
@@ -2301,8 +2279,8 @@ function renderLimits(v: PaneView): RenderElement {
 }
 
 /**
- * The model and the effort it runs at, then the rate limits: what rides the track from the
- * CLAUDE station. Each is a button that puts `/model` or `/effort` in the prompt box to change
+ * The model and the effort it runs at: what rides the track from the CLAUDE station (the
+ * plan's limits have a station of their own, Plan Status). Each is a button that puts `/model` or `/effort` in the prompt box to change
  * it; a button has no colour at rest, so the effort shows its rank's colour under the pointer.
  */
 function renderClaude($: EngineInterface, v: PaneView): RenderElement {
@@ -2328,7 +2306,6 @@ function renderClaude($: EngineInterface, v: PaneView): RenderElement {
           onPress={() => void fillCommand($, '/effort', 'change the effort')}
         />
       </Box>
-      {renderLimits(v)}
     </Box>
   )
 }
@@ -2634,7 +2611,8 @@ function renderPlate($: EngineInterface, v: PaneView): RenderElement {
 
 /**
  * The Hub tab, a transit line: a band with the runway, then stations down one track from the
- * working dir (its origin, on one row where the path fits), Claude (its version, model and limits), the session, git as a loop
+ * working dir (its origin), Claude (its version and model), Plan Status (the plan's limits, or
+ * its spend), the session, git as a loop
  * off the line, then the context's stretch curling off under it and across the pane, from 0 to
  * the COMPACT terminus, YOU ARE HERE sliding along it as the context fills. Under the curl, in a
  * place of their own, the context bar and ARIA, the conductor.
@@ -2649,16 +2627,11 @@ function renderHub($: EngineInterface, v: PaneView): RenderElement {
   const cv: PaneView = { ...v, inner: v.width - RIGHT_PAD - 1 }
   const assessment = assess(usage, v.history, v.now, v.plan)
   const { head, tail } = dirParts(tildePath(meta.cwd, meta.home ?? ''))
-  // The whole path on the station's row when it fits there, the folders above dim and its own
-  // name bold; else its name alone, and the folders above on the track under it.
-  const isOneRow = head.length + tail.length <= v.width - RIGHT_PAD - TRACK_INDENT
   return (
     <Box flexDirection="column">
       {renderBand($, v, assessment)}
-      {isOneRow
-        ? station(v, '◉', [...(head === '' ? [] : [{ text: head, isDim: true }]), { text: tail || '…' }])
-        : station(v, '◉', [{ text: tail || '…' }])}
-      {!isOneRow &&
+      {station(v, '◉', [{ text: tail || '…' }])}
+      {head !== '' &&
         segment(
           hv,
           <Text dimColor wrap="truncate-start">
@@ -2667,6 +2640,8 @@ function renderHub($: EngineInterface, v: PaneView): RenderElement {
         )}
       {renderClaudeStation($, v)}
       {segment(hv, renderClaude($, hv))}
+      <Box key="plan-station">{station(v, '○', [{ text: 'Plan Status' }])}</Box>
+      {segment(hv, renderLimits(hv))}
       {renderSessionStation($, v)}
       {segment(hv, renderSession($, hv))}
       {renderGitLoop(v)}

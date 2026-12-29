@@ -18,9 +18,11 @@ the sidebar holds the keys:
    ▸ ❄ cold in 12m · re-cache 312k     +1
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    ◉━ ~/Projects/claude-plugins
+    ◉━ claude-plugins
+    ┃  ~/Projects/
     ○━ CLAUDE 2.1.296 → 2.1.300 out
     ┃  claude-opus-5-5 · high
+    ○━ Plan Status
     ┃  5h ▰▰▰▰▱▱▱▱▱▱  42%  ↻ 2h 05m
     ○━ Rework the Cache tab
     ┃  7c1f3a9e-2b4d-4e6f-8a0b-5d3c9e1f7a2b
@@ -44,7 +46,7 @@ the sidebar holds the keys:
           5h pace steady
 
       ╭───────────────────────────────╮
-      │ ◆ session-hud 1.2.0 · transit │
+      │ ◆ session-hud 1.3.0 · transit │
       ╰───────────────────────────────╯
    ```
 
@@ -58,19 +60,19 @@ the sidebar holds the keys:
      says how many more are waiting, and pressing it steps to the next. With none of them,
      `✓ All clear`, with the cache's time left. On the Hub the band owns the cache, so the
      digest above it leaves the cache out.
-   - **The origin** `◉` is the working dir on one row, the folders above it dim and its own
-     name bold (the home folder as `~`). A path too long for the row takes two: the name on
-     the station, the folders on the track under it, losing their start.
+   - **The origin** `◉` is the working dir's own name, with the folders above it on the track (the
+     home folder as `~`; a path too long for the row loses its start).
    - **CLAUDE** carries its version, and after it in red what is out when a newer release
      is. Click either version for **what's new** (see [What's new](#whats-new)). Then the model
      and the effort level, each a button: click one to put `/model` or `/effort` in the
      prompt box and pick another. Under the pointer the level shows its rank's colour (`low`
      grey, `medium` blue, `high` green, `xhigh` amber, `max` orange, `ultra` a colour a
-     letter); a button has no colour at rest. Then the limits, by what the session is billed
-     by (see [Plans and billing](#plans-and-billing)). On a subscription, each rate limit on
-     a row of its own: a meter, its share and when it resets, with the weekly Fable limit as
-     `7d fable`. Where usage is billed by the token, the plan, the month's spend against its
-     cap, what the session has cost and costs an hour, and its tokens.
+     letter); a button has no colour at rest.
+   - **Plan Status** is a stop of its own under the model, with the limits by what the session
+     is billed by (see [Plans and billing](#plans-and-billing)). On a subscription, each rate
+     limit on a row of its own: a meter, its share and when it resets, with the weekly Fable
+     limit as `7d fable`. Where usage is billed by the token, the plan and when its reading
+     was taken, the month's spend against its cap, and the session's tokens.
    - **The session's station** is its title: click it to put `/rename ` in the prompt box and
      type a new name (a draft you have typed is kept, and you are asked to clear it first).
      Under it, its whole id: click it to copy it for `claude --resume`. A green **Remote
@@ -319,7 +321,7 @@ Pair it with an earlier automatic compaction, so it never runs near a full 1M wi
 
 ## Plans and billing
 
-What the Hub shows under the model depends on what the session is billed by:
+What the Hub shows under Plan Status depends on what the session is billed by:
 
 - **A subscription** (Pro, Max, or a Team or Enterprise seat with plan limits): the 5-hour
   and 7-day windows, each a meter, its share and when it resets, and the weekly Fable limit:
@@ -331,16 +333,14 @@ What the Hub shows under the model depends on what the session is billed by:
   ```
 
 - **Billed by the token** (an organization that pays per token against a monthly cap, an
-  API key, a cloud provider): the plan, the month's spend against the cap, the session's
-  cost and cost an hour (from its first five minutes on), and the tokens its replies, its
-  subagents' included, were answered over and wrote:
+  API key, a cloud provider): the plan and when its reading was taken, the month's spend
+  against the cap, and the tokens the session's replies, its subagents' included, were
+  answered over (uncached) and wrote. The session's cost is on its own station:
 
   ```
   Enterprise · read 5m ago
   cap ▱▱▱▱▱▱▱▱▱▱   4%  $6.64/$180
-  session $12.50 · $6.25/h
   tokens in 1.2M · out 85k
-  cache read 30M · write 2M
   ```
 
 How it tells them apart: a 5-hour or 7-day window from Claude Code means a subscription.
@@ -361,6 +361,10 @@ Some limits on this:
   server's; while the reading names none, the HUD calls it Fable, the model it is for today.
 - Costs are Claude Code's own estimate at list prices, as `/cost` shows: not your
   organization's contracted price. The cap's figures are the server's.
+- So the session's cost can be more than the cap shows spent. The session's figure prices
+  every token it used. The cap counts usage credits, which the server says cover you once
+  you hit your plan's limits: usage your seat already covers does not draw on them. And the
+  cap's figure is only as new as its reading.
 
 ## What it touches
 
