@@ -187,12 +187,12 @@ import {
   fitStart,
   formatSeconds,
   iceCells,
+  latestSessionEntry,
   prefixChange,
   prefixOf,
   quietSkills,
   quietSpan,
   recordSkill,
-  sessionEntryIn,
   shortTool,
   skillGroups,
   skillShortName,
@@ -201,7 +201,7 @@ import {
   treeOf,
   dispatches,
 } from './panels'
-import type { Departure, DispatchAction, DispatchInput, SessionEntry } from './panels'
+import type { Departure, DispatchAction, DispatchInput } from './panels'
 import {
   adviceFor,
   compactInstructions,
@@ -500,50 +500,26 @@ async function refreshPlan($: EngineInterface): Promise<void> {
 }
 
 // No event carries the session's name, but the engine keeps a small registry of the running
-// sessions: ~/.claude/sessions/<pid>.json, one of which holds this session's id and name, and,
-// while Remote Control is on, its bridge session id. The file is a few hundred bytes, so once
-// found it is re-read on the meta tick; the name changes when the person renames the session,
-// the bridge id when they turn /rc on or off.
-let namePath: string | undefined
+// sessions: ~/.claude/sessions/<pid>.json, each holding a session's id and name, and, while
+// Remote Control is on, its bridge session id. One conversation can be open in two windows, each
+// with a file naming it, and a rename changes only the file of the window it was typed in; so
+// the meta tick reads every file (each is a few hundred bytes) and takes the one updated last.
 
 /**
- * Reads the session's name and Remote Control id from the registry; leaves them alone when
- * nothing can be read. Tries the remembered file first (one small read per tick); when that no
- * longer names `id` (the engine restarted under a new pid, or the conversation changed) it scans
- * the folder again. Writes `metaAtom.name` and `metaAtom.remote`.
+ * Reads the session's name and Remote Control id from the registry: of the files that name `id`,
+ * the one the engine updated last (`latestSessionEntry`), which is the window in use. Leaves them
+ * alone when nothing can be read. Writes `metaAtom.name` and `metaAtom.remote`.
  */
 async function refreshName($: EngineInterface, id: string): Promise<void> {
   if (id === '') return
   const home = await homeDir($)
   if (home === undefined) return
   const folder = `${home}/.claude/sessions`
-  // The entry in one registry file when it is this session's; undefined for another session's
-  // file or one that is unreadable or vanished mid-scan (a session exiting), hence the catch.
-  const entryAt = async (path: string): Promise<SessionEntry | undefined> => {
-    const text = await $.fs.read(path).catch(() => undefined)
-    return text === undefined ? undefined : sessionEntryIn(text, id)
-  }
-  if (namePath !== undefined) {
-    const known = await entryAt(namePath)
-    if (known !== undefined) {
-      await patchMeta($, known)
-
-      return
-    }
-    namePath = undefined
-  }
   const entries = await $.fs.list(folder).catch(() => [])
-  for (const entry of entries) {
-    if (!entry.name.endsWith('.json')) continue
-    const path = `${folder}/${entry.name}`
-    const found = await entryAt(path)
-    if (found !== undefined) {
-      namePath = path
-      await patchMeta($, found)
-
-      return
-    }
-  }
+  // A file unreadable or gone mid-scan (a session exiting) reads as nothing, hence the catch.
+  const texts = await Promise.all(entries.filter(e => e.name.endsWith('.json')).map(e => $.fs.read(`${folder}/${e.name}`).catch(() => '')))
+  const found = latestSessionEntry(texts, id)
+  if (found !== undefined) await patchMeta($, found)
 }
 
 /**
@@ -1572,7 +1548,6 @@ async function procsTick($: EngineInterface): Promise<void> {
  * plan, processes, the tab), and the module `let`s tied to the old conversation are dropped.
  */
 async function resetConversation($: EngineInterface, id: string): Promise<void> {
-  namePath = undefined
   isRecheckPending = false
   pendingKeepListPath = undefined
   flightTimer?.cancel()

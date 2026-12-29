@@ -46,7 +46,7 @@ the sidebar holds the keys:
           5h pace steady
 
       ╭───────────────────────────────╮
-      │ ◆ session-hud 1.3.0 · transit │
+      │ ◆ session-hud 1.3.1 · transit │
       ╰───────────────────────────────╯
    ```
 
@@ -384,8 +384,10 @@ model.
 - **Reads** your settings' compaction window, and `~/.claude/sessions/<pid>.json`, the
   engine's own registry of running sessions, for this session's name and whether Remote
   Control is on (the entry carries a `bridgeSessionId` while it is). No event carries either,
-  so the registry entry whose `sessionId` matches is the only source; once found, that one
-  file is re-read every 15 seconds and the folder is not walked again.
+  so the registry entry whose `sessionId` matches is the only source. Every 15 seconds the
+  folder's entries (a few hundred bytes each) are read again. When the conversation is open in
+  two windows, each has an entry, and a `/rename` changes only the entry of the window it was
+  typed in, so the HUD takes the entry the engine updated last: the window in use.
 - **Writes** `~/.claude/session-hud/procs-scan.json`, a scan shared by your sessions.
   Command lines are stripped of paths, URL paths and anything that looks like a credential
   first (named options and variables, `user:pass@` URLs, bearer tokens, JWTs, private

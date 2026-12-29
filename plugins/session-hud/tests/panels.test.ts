@@ -13,6 +13,7 @@ import {
   quietSkills,
   quietSpan,
   recordSkill,
+  latestSessionEntry,
   sessionEntryIn,
   skillGroups,
   skillShortName,
@@ -828,6 +829,56 @@ test('a registry entry gives up its name and Remote Control id only to the sessi
   expect(sessionEntryIn(JSON.stringify({ sessionId: ID }), ID)).toEqual({ name: '', remote: '' })
   expect(sessionEntryIn('{ truncated', ID)).toBeUndefined()
   expect(sessionEntryIn('', ID)).toBeUndefined()
+})
+
+test('with the conversation open in two windows, the registry file updated last gives the name', () => {
+  const ID = '7c1f3a9e-2b4d-4e6f-8a0b-5d3c9e1f7a2b'
+  // the window it was first opened in, idle since, and the one in use, renamed there
+  const first = JSON.stringify({ pid: 16276, sessionId: ID, name: 'Control plane discussion', updatedAt: 1_000 })
+  const inUse = JSON.stringify({ pid: 24136, sessionId: ID, name: 'claude-plugins', updatedAt: 9_000 })
+  const other = JSON.stringify({ pid: 31460, sessionId: 'another-session', name: 'Someone else', updatedAt: 99_000 })
+  expect(latestSessionEntry([first, other, inUse], ID)).toEqual({ name: 'claude-plugins', remote: '' })
+  expect(latestSessionEntry([inUse, first], ID)).toEqual({ name: 'claude-plugins', remote: '' })
+  // without updatedAt, statusUpdatedAt; with neither, the oldest; a tie keeps the first listed
+  const byStatus = JSON.stringify({ sessionId: ID, name: 'by status', statusUpdatedAt: 5_000 })
+  expect(latestSessionEntry([first, byStatus], ID)).toEqual({ name: 'by status', remote: '' })
+  const undated = JSON.stringify({ sessionId: ID, name: 'undated' })
+  expect(latestSessionEntry([undated, first], ID)?.name).toBe('Control plane discussion')
+  expect(latestSessionEntry([undated, JSON.stringify({ sessionId: ID, name: 'also undated' })], ID)?.name).toBe('undated')
+  // a file that does not parse, or no file of this session's, gives nothing
+  expect(latestSessionEntry(['', '{ truncated', other], ID)).toBeUndefined()
+  expect(latestSessionEntry([], ID)).toBeUndefined()
+})
+
+test('the meta tick names the session from the window in use, whichever file is listed first', async ($, on) => {
+  const ID = '7c1f3a9e-2b4d-4e6f-8a0b-5d3c9e1f7a2b'
+  mock.clock(on, { now: Date.parse('2026-12-29T12:00:00.000Z') })
+  on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: ID }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.cwd', () => ({ value: 'C:\\work\\site' }))
+  on('session.turns', () => ({ value: 3 }))
+  on('env.get', ($, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
+  const files: Record<string, string> = {
+    '16276.json': JSON.stringify({ pid: 16276, sessionId: ID, name: 'Control plane discussion', updatedAt: 1_000 }),
+    '16276.88f4.key': 'a key, never read',
+    '24136.json': JSON.stringify({ pid: 24136, sessionId: ID, name: 'claude-plugins', updatedAt: 9_000 }),
+  }
+  const asked: string[] = []
+  on('fs.list', ($, e) => ({ value: e.path.replaceAll('\\', '/').endsWith('/.claude/sessions') ? Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) : [] }))
+  on('fs.read', ($, e) => {
+    const path = e.path.replaceAll('\\', '/')
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    if (!path.includes('/.claude/sessions/') || files[name] === undefined) throw new Error('ENOENT')
+    asked.push(name)
+    return { value: files[name] }
+  })
+  await $.command.run({ command: 'hud', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
+  expect(asked.sort()).toEqual(['16276.json', '24136.json'])
+  const ui = await $.ui.mount({ plugin: 'session-hud', surface: 'terminal', component: 'Pane', requestId: 'session-hud', props: PANE_PROPS })
+  expect((await ui.find({ key: 'session-name' }))?.props.label).toBe('claude-plugins')
+  await ui.unmount()
 })
 
 test('a cache break is called before the request goes out, once, and only when it is worth money', async ($, on) => {

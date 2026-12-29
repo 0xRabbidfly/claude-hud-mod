@@ -173,13 +173,40 @@ export type SessionEntry = {
  * Undefined for any other session's entry, or for anything that does not parse.
  */
 export function sessionEntryIn(text: string, id: string): SessionEntry | undefined {
+  return registryRow(text, id)?.entry
+}
+
+/**
+ * This session's entry among the texts of the registry's files: the one the engine updated
+ * last. One conversation can be open in two Claude Code windows at once (resumed in a second
+ * while the first still runs), each with a file of its own that names it, and a rename or a
+ * `/rc` changes only the file of the window it was typed in. The window in use updates its file
+ * as it works, so the newest file is that window's. A file without `updatedAt` counts its
+ * `statusUpdatedAt`, else as the oldest; a tie keeps the first listed. Undefined when no file
+ * is this session's.
+ */
+export function latestSessionEntry(texts: readonly string[], id: string): SessionEntry | undefined {
+  let latest: { entry: SessionEntry; at: number } | undefined
+  for (const text of texts) {
+    const row = registryRow(text, id)
+    if (row !== undefined && (latest === undefined || row.at > latest.at)) latest = row
+  }
+  return latest?.entry
+}
+
+/** The entry in one registry file and when the engine last updated it (0 when the file does not say); undefined as for `sessionEntryIn`. */
+function registryRow(text: string, id: string): { entry: SessionEntry; at: number } | undefined {
   try {
-    const row = JSON.parse(text) as { sessionId?: unknown; name?: unknown; bridgeSessionId?: unknown }
+    const row = JSON.parse(text) as { sessionId?: unknown; name?: unknown; bridgeSessionId?: unknown; updatedAt?: unknown; statusUpdatedAt?: unknown }
     if (row.sessionId !== id) return undefined
+    const at = typeof row.updatedAt === 'number' ? row.updatedAt : typeof row.statusUpdatedAt === 'number' ? row.statusUpdatedAt : 0
 
     return {
-      name: typeof row.name === 'string' ? row.name : '',
-      remote: typeof row.bridgeSessionId === 'string' ? row.bridgeSessionId : '',
+      entry: {
+        name: typeof row.name === 'string' ? row.name : '',
+        remote: typeof row.bridgeSessionId === 'string' ? row.bridgeSessionId : '',
+      },
+      at,
     }
   } catch {
     return undefined
